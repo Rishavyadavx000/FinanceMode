@@ -80,6 +80,19 @@ jobs:
           fi
           cp -a "$archived_project_dir" "$project_dir"
 
+          catalog="$project_dir/gradle/libs.versions.toml"
+          if ! grep -qx 'compileSdk = "37"' "$catalog" || ! grep -qx 'targetSdk = "37"' "$catalog"; then
+            echo "::error::Expected the archived SDK pins to be compileSdk 37 and targetSdk 37 before applying the CI fallback."
+            exit 1
+          fi
+          sed -i \
+            -e 's/^compileSdk = "37"$/compileSdk = "36"/' \
+            -e 's/^targetSdk = "37"$/targetSdk = "36"/' \
+            "$catalog"
+          grep -qx 'compileSdk = "36"' "$catalog"
+          grep -qx 'targetSdk = "36"' "$catalog"
+          echo "::notice::Using API 36 only in the temporary CI copy because Android SDK Platform 37 is not available."
+
           echo "Restored Android project to $project_dir"
 
       - name: Set up JDK 17
@@ -91,12 +104,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK Platform 37
+      - name: Install Android SDK Platform 36
         shell: bash
         run: |
           set -euo pipefail
           sdkmanager --install \
-            "platforms;android-37" \
+            "platforms;android-36" \
             "platform-tools"
 
       - name: Set up Gradle 9.5.0
@@ -112,8 +125,8 @@ jobs:
           java -version
           gradle --version
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-37" ]; then
-            echo "::error::Android SDK Platform 37 is not installed."
+          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-36" ]; then
+            echo "::error::Android SDK Platform 36 is not installed."
             exit 1
           fi
 
@@ -143,7 +156,7 @@ jobs:
       - name: Install and launch APK in Android emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 37
+          api-level: 36
           target: google_apis
           arch: x86_64
           profile: pixel_2
