@@ -170,6 +170,45 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare emulator smoke-test script
+        working-directory: FinanceMode
+        run: |
+          set -euo pipefail
+          mkdir -p ci
+          cat > ci/emulator-smoke-test.sh <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          app_id="com.financemode.app"
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          report_dir="app/build/reports/emulator"
+          mkdir -p "$report_dir"
+
+          adb wait-for-device
+          adb install -r "$apk"
+          adb shell am force-stop "$app_id"
+          if ! adb shell am start -W -n "$app_id/.MainActivity" > "$report_dir/launch-output.txt" 2>&1; then
+            adb logcat -d -t 3000 > "$report_dir/logcat-on-launch-failure.txt" || true
+            cat "$report_dir/launch-output.txt"
+            exit 1
+          fi
+          cat "$report_dir/launch-output.txt"
+          grep -q "Status: ok" "$report_dir/launch-output.txt"
+          sleep 8
+          if ! adb shell pidof "$app_id" >/dev/null; then
+            adb logcat -d -t 3000 > "$report_dir/logcat-after-process-exit.txt" || true
+            echo "::error::Finance Mode exited after launch."
+            exit 1
+          fi
+          adb logcat -d -t 3000 > "$report_dir/logcat-after-launch.txt" || true
+          echo "Emulator launch smoke test passed."
+
+          if [[ "${RUN_ANDROID_INSTRUMENTATION:-false}" == "true" ]]; then
+            gradle --no-daemon --stacktrace --warning-mode all :app:connectedDebugAndroidTest
+          else
+            echo "Instrumented tests skipped; enable them with workflow_dispatch."
+          fi
+          SCRIPT
+
       - name: Install and launch APK in Android emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
@@ -177,40 +216,11 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
           cores: 2
           ram-size: 4096M
           working-directory: FinanceMode
-          script: |
-            set -euo pipefail
-            app_id="com.financemode.app"
-            apk="app/build/outputs/apk/debug/app-debug.apk"
-            report_dir="app/build/reports/emulator"
-            mkdir -p "$report_dir"
-
-            adb wait-for-device
-            adb install -r "$apk"
-            adb shell am force-stop "$app_id"
-            if ! adb shell am start -W -n "$app_id/.MainActivity" > "$report_dir/launch-output.txt" 2>&1; then
-              adb logcat -d -t 3000 > "$report_dir/logcat-on-launch-failure.txt" || true
-              cat "$report_dir/launch-output.txt"
-              exit 1
-            fi
-            cat "$report_dir/launch-output.txt"
-            grep -q "Status: ok" "$report_dir/launch-output.txt"
-            sleep 8
-            if ! adb shell pidof "$app_id" >/dev/null; then
-              adb logcat -d -t 3000 > "$report_dir/logcat-after-process-exit.txt" || true
-              echo "::error::Finance Mode exited after launch."
-              exit 1
-            fi
-            adb logcat -d -t 3000 > "$report_dir/logcat-after-launch.txt" || true
-            echo "Emulator launch smoke test passed."
-
-            if [[ "${RUN_ANDROID_INSTRUMENTATION:-false}" == "true" ]]; then
-              gradle --no-daemon --stacktrace --warning-mode all :app:connectedDebugAndroidTest
-            else
-              echo "Instrumented tests skipped; enable them with workflow_dispatch."
-            fi
+          script: bash ci/emulator-smoke-test.sh
 
       - name: Upload debug APK and checksum
         if: ${{ always() && steps.assemble.outputs.apk_ready == 'true' }}
