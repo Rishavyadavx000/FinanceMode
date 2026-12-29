@@ -1,0 +1,229 @@
+name: FinanceMode Android CI & APK Build
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+    inputs:
+      run_instrumented_tests:
+        description: "Run instrumented Compose/Room/WorkManager tests on Android Emulator"
+        required: false
+        type: boolean
+        default: false
+      emulator_api_level:
+        description: "Android Emulator API level for instrumented tests"
+        required: false
+        type: string
+        default: "35"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Set to "." if settings.gradle.kts is at your repository root,
+  # or "FinanceMode" if it lives inside the FinanceMode/ subdirectory.
+  PROJECT_DIR: FinanceMode
+  GRADLE_ARGS: "--stacktrace --no-daemon"
+
+jobs:
+  preflight-and-build:
+    name: Validate, Test, Lint & Build APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify Android SDK and accept licenses
+        uses: android-actions/setup-android@v4
+
+      - name: Pre-flight check for required Android/Gradle files
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${PROJECT_DIR}"
+          echo "Inspecting Android project directory: ${DIR}"
+          MISSING=0
+
+          for f in \
+            "${DIR}/settings.gradle.kts" \
+            "${DIR}/build.gradle.kts" \
+            "${DIR}/app/build.gradle.kts" \
+            "${DIR}/gradle/libs.versions.toml" \
+            "${DIR}/app/src/main/AndroidManifest.xml" \
+            "${DIR}/app/src/main/res"; do
+            if [ ! -e "$f" ]; then
+              echo "::error::Missing required file or directory: $f"
+              MISSING=1
+            fi
+          done
+
+          if [ ! -f "${DIR}/gradlew" ]; then
+            echo "::warning::${DIR}/gradlew not found. Workflow will fall back to Gradle 8.10.2 via setup-gradle."
+            echo "HAS_GRADLEW=false" >> "$GITHUB_ENV"
+          else
+            chmod +x "${DIR}/gradlew"
+            echo "HAS_GRADLEW=true" >> "$GITHUB_ENV"
+          fi
+
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "sdk.dir=${ANDROID_HOME}" > "${DIR}/local.properties"
+
+          if [ "$MISSING" -ne 0 ]; then
+            echo "::error::Pre-flight validation failed. Commit the missing files listed above before re-running CI."
+            exit 1
+          fi
+
+      - name: Set up Gradle (with wrapper validation & build caching)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          build-root-directory: ${{ env.PROJECT_DIR }}
+          gradle-version: ${{ env.HAS_GRADLEW == 'true' && 'wrapper' || '8.10.2' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # Optional: uncomment after adding secret GRADLE_ENCRYPTION_KEY to persist config cache
+          # cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Run Unit Tests (JVM)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ "${HAS_GRADLEW}" = "true" ]; then
+            ./gradlew :app:testDebugUnitTest ${GRADLE_ARGS}
+          else
+            gradle :app:testDebugUnitTest ${GRADLE_ARGS}
+          fi
+
+      - name: Run Android Lint
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ "${HAS_GRADLEW}" = "true" ]; then
+            ./gradlew :app:lintDebug ${GRADLE_ARGS}
+          else
+            gradle :app:lintDebug ${GRADLE_ARGS}
+          fi
+
+      - name: Assemble Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ "${HAS_GRADLEW}" = "true" ]; then
+            ./gradlew :app:assembleDebug ${GRADLE_ARGS}
+          else
+            gradle :app:assembleDebug ${GRADLE_ARGS}
+          fi
+
+      - name: Assemble Release APK (unsigned unless signing is configured in Gradle)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ "${HAS_GRADLEW}" = "true" ]; then
+            ./gradlew :app:assembleRelease ${GRADLE_ARGS}
+          else
+            gradle :app:assembleRelease ${GRADLE_ARGS}
+          fi
+
+      - name: Upload Unit Test & Lint Reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-and-lint-reports
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/reports/tests/testDebugUnitTest/
+            ${{ env.PROJECT_DIR }}/app/build/test-results/testDebugUnitTest/
+            ${{ env.PROJECT_DIR }}/app/build/reports/lint-results-debug.html
+            ${{ env.PROJECT_DIR }}/app/build/reports/lint-results-debug.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: financemode-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: financemode-release-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+          retention-days: 30
+
+  instrumented-tests:
+    name: Instrumented UI, Room & WorkManager Tests
+    needs: preflight-and-build
+    if: github.event_name == 'workflow_dispatch' && inputs.run_instrumented_tests == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          build-root-directory: ${{ env.PROJECT_DIR }}
+          gradle-version: "8.10.2"
+          cache-read-only: true
+
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Ensure gradlew executable and local.properties set
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > "${PROJECT_DIR}/local.properties"
+          if [ -f "${PROJECT_DIR}/gradlew" ]; then
+            chmod +x "${PROJECT_DIR}/gradlew"
+          fi
+
+      - name: Run Instrumented Tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.emulator_api_level || '35' }}
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: ${{ env.PROJECT_DIR }}
+          script: |
+            if [ -f "./gradlew" ]; then
+              ./gradlew :app:connectedDebugAndroidTest --stacktrace --no-daemon
+            else
+              gradle :app:connectedDebugAndroidTest --stacktrace --no-daemon
+            fi
+
+      - name: Upload Instrumented Test Reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: instrumented-test-reports
+          path: ${{ env.PROJECT_DIR }}/app/build/reports/androidTests/connected/
+          if-no-files-found: warn
+          retention-days: 14
