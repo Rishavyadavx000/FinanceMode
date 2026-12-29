@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "FINANCE_MODE_DASHBOARD_UPGRADE_P3_*.zip"
+      - ".github/workflows/android-ci.yml"
   pull_request:
     branches: [main]
     paths:
