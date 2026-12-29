@@ -5,12 +5,10 @@ on:
     branches: [main]
     paths:
       - "FINANCE_MODE_DASHBOARD_UPGRADE_P3_*.zip"
-      - ".github/workflows/android-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "FINANCE_MODE_DASHBOARD_UPGRADE_P3_*.zip"
-      - ".github/workflows/android-ci.yml"
   workflow_dispatch:
     inputs:
       run_android_instrumentation:
@@ -82,15 +80,9 @@ jobs:
 
           catalog="$project_dir/gradle/libs.versions.toml"
           if ! grep -qx 'compileSdk = "37"' "$catalog" || ! grep -qx 'targetSdk = "37"' "$catalog"; then
-            echo "::error::Expected the archived SDK pins to be compileSdk 37 and targetSdk 37 before applying the CI fallback."
+            echo "::error::Expected compileSdk 37 and targetSdk 37 in the archived project."
             exit 1
           fi
-          sed -i \
-            -e 's/^compileSdk = "37"$/compileSdk = "36"/' \
-            -e 's/^targetSdk = "37"$/targetSdk = "36"/' \
-            "$catalog"
-          grep -qx 'compileSdk = "36"' "$catalog"
-          grep -qx 'targetSdk = "36"' "$catalog"
 
           properties="$project_dir/gradle.properties"
           touch "$properties"
@@ -104,7 +96,7 @@ jobs:
               printf '%s=false\n' "$setting" >> "$properties"
             fi
           done
-          echo "::notice::Using API 36 and legacy Android/Kotlin plugin mode only in the temporary CI copy."
+          echo "::notice::Preserving the project's API 37 and dependency pins; using legacy Android/Kotlin plugin mode only in the temporary CI copy."
 
           echo "Restored Android project to $project_dir"
 
@@ -117,12 +109,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK Platform 36
+      - name: Install Android SDK Platform 37
         shell: bash
         run: |
           set -euo pipefail
           sdkmanager --install \
-            "platforms;android-36" \
+            "platforms;android-37" \
             "platform-tools"
 
       - name: Set up Gradle 9.5.0
@@ -138,8 +130,8 @@ jobs:
           java -version
           gradle --version
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-36" ]; then
-            echo "::error::Android SDK Platform 36 is not installed."
+          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-37" ]; then
+            echo "::error::Android SDK Platform 37 is not installed."
             exit 1
           fi
 
@@ -169,7 +161,7 @@ jobs:
       - name: Install and launch APK in Android emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 36
+          api-level: 37
           target: google_apis
           arch: x86_64
           profile: pixel_2
