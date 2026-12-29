@@ -91,7 +91,20 @@ jobs:
             "$catalog"
           grep -qx 'compileSdk = "36"' "$catalog"
           grep -qx 'targetSdk = "36"' "$catalog"
-          echo "::notice::Using API 36 only in the temporary CI copy because Android SDK Platform 37 is not available."
+
+          properties="$project_dir/gradle.properties"
+          touch "$properties"
+          for setting in android.builtInKotlin android.newDsl; do
+            if grep -q "^${setting}=" "$properties"; then
+              if ! grep -qx "${setting}=false" "$properties"; then
+                echo "::error::Cannot apply CI compatibility setting ${setting}=false over an existing project setting."
+                exit 1
+              fi
+            else
+              printf '%s=false\n' "$setting" >> "$properties"
+            fi
+          done
+          echo "::notice::Using API 36 and legacy Android/Kotlin plugin mode only in the temporary CI copy."
 
           echo "Restored Android project to $project_dir"
 
