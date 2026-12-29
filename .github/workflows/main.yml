@@ -26,9 +26,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Set to "." if settings.gradle.kts is at your repository root,
-  # or "FinanceMode" if it lives inside the FinanceMode/ subdirectory.
-  PROJECT_DIR: FinanceMode
   GRADLE_ARGS: "--stacktrace --no-daemon"
 
 jobs:
@@ -36,10 +33,31 @@ jobs:
     name: Validate, Test, Lint & Build APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      project_dir: ${{ steps.detect.outputs.project_dir }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Auto-detect Android project directory
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETTINGS_PATH="$(find . -maxdepth 4 -name "settings.gradle.kts" -not -path "./.git/*" | head -n 1 || true)"
+
+          if [ -z "${SETTINGS_PATH}" ]; then
+            echo "::error::Could not find settings.gradle.kts anywhere in the repository (searched depth 4)."
+            echo "Current repository structure:"
+            find . -maxdepth 3 -not -path "./.git/*" | sort
+            exit 1
+          fi
+
+          DIR="$(dirname "${SETTINGS_PATH}")"
+          echo "Detected Android project directory: ${DIR}"
+          echo "PROJECT_DIR=${DIR}" >> "$GITHUB_ENV"
+          echo "project_dir=${DIR}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v6
@@ -80,7 +98,9 @@ jobs:
           fi
 
           echo "ANDROID_HOME=${ANDROID_HOME:-}"
-          echo "sdk.dir=${ANDROID_HOME}" > "${DIR}/local.properties"
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${DIR}" ]; then
+            echo "sdk.dir=${ANDROID_HOME}" > "${DIR}/local.properties"
+          fi
 
           if [ "$MISSING" -ne 0 ]; then
             echo "::error::Pre-flight validation failed. Commit the missing files listed above before re-running CI."
@@ -93,8 +113,6 @@ jobs:
           build-root-directory: ${{ env.PROJECT_DIR }}
           gradle-version: ${{ env.HAS_GRADLEW == 'true' && 'wrapper' || '8.10.2' }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-          # Optional: uncomment after adding secret GRADLE_ENCRYPTION_KEY to persist config cache
-          # cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Run Unit Tests (JVM)
         working-directory: ${{ env.PROJECT_DIR }}
@@ -167,6 +185,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.run_instrumented_tests == true
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      PROJECT_DIR: ${{ needs.preflight-and-build.outputs.project_dir }}
 
     steps:
       - name: Checkout repository
