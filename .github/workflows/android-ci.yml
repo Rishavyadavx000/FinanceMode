@@ -114,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager --install \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "platform-tools"
 
       - name: Set up Gradle 9.5.0
@@ -130,7 +130,7 @@ jobs:
           java -version
           gradle --version
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-37" ]; then
+          if [ -z "$sdk_root" ] || [ ! -d "$sdk_root/platforms/android-37.0" ]; then
             echo "::error::Android SDK Platform 37 is not installed."
             exit 1
           fi
@@ -161,7 +161,7 @@ jobs:
       - name: Install and launch APK in Android emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 37
+          api-level: "37.0"
           target: google_apis
           arch: x86_64
           profile: pixel_2
